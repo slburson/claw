@@ -118,11 +118,15 @@
                  (and (typep unwrapped 'claw.spec:foreign-primitive)
                       (string= "char" (claw.spec:foreign-entity-name unwrapped)))))
              (%lisp-name ()
-               (name->cffi-type (let ((full-name (and (claw.spec:foreign-named-p entity)
-                                                      (claw.spec:format-full-foreign-entity-name entity))))
-                                  (if (emptyp full-name)
-                                      (claw.spec:foreign-entity-id entity)
-                                      full-name)))))
+               (let* ((full-name (and (claw.spec:foreign-named-p entity)
+                                      (claw.spec:format-full-foreign-entity-name entity)))
+		      (iffi-name (name->cffi-type (if (emptyp full-name)
+						      (claw.spec:foreign-entity-id entity)
+						    full-name))))
+		 ;; Make sure these names get exported, even if they occur only in `:signed-as' clauses.
+		 (unless (keywordp iffi-name)
+		   (export-symbol iffi-name))
+		 iffi-name)))
       (typecase entity
         (claw.spec:foreign-pointer (if (and *recognize-strings* (%enveloped-char-p))
                                        :string
