@@ -96,15 +96,27 @@
     ("unsigned short" :unsigned-short)
     ("int" :int)
     ("unsigned int" :unsigned-int)
-    ("long" :long)
-    ("unsigned long" :unsigned-long)
-    ("long long" :long-long)
-    ("unsigned long long" :unsigned-long-long)
+    ("long" (ecase (data-model)
+	      (:lp64 :int64)
+	      (:llp64 :int32)))
+    ("unsigned long" (ecase (data-model)
+		       (:lp64 :uint64)
+		       (:llp64 :uint32)))
+    ("long long" :int64)
+    ("unsigned long long" :uint64)
     ("float" :float)
     ("double" :double)
     ("long double" (c-name->lisp :long-double :type))
     ("void" :void)
     (t (c-name->lisp name :type))))
+
+(defun data-model ()
+  (locally
+      ;; Muffle the unreachable-code note on the `error' call
+      (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
+    (or #+(and 64-bit (or linux darwin)) :lp64
+	#+(and 64-bit windows) :llp64
+	(error "You need to extend 'claw.generator.common::data-model' for your platform"))))
 
 
 (defun entity->iffi-type (entity &key (qualify-records *qualify-records*) ((:const-qualified const-qualified-p) nil))
