@@ -10,4 +10,8 @@
            #:declaration-name
            #:declaration-namespace
            #:declaration-location
-           #:declaration-template-parameters))
+           #:declaration-template-parameters
+
+	   #:c++-tuple-type-p
+	   #:c++-tuple-type-components
+	   #:c++-tuple-type-components-recursive))

@@ -170,7 +170,29 @@
          (unconsted-result-type (unconst-adapted-result-type result-type))
          ;; Store the result if needed, and force the type of `invocation' to be either
          ;; a primitive or a pointer.
-         (invocation (cond ((typep result-type 'claw.spec:foreign-primitive)
+         (invocation (cond ((claw.resect:c++-tuple-type-p result-type-adapted-from)
+                            ;; For a tuple return, we get a pointer for each component into which to
+                            ;; store that result.  See `adapt-function' below.
+                            ;; We go to a bit of trouble here to handle nested tuple types.
+                            (labels ((build-lhs (type idx)
+                                       (if (claw.resect:c++-tuple-type-p type)
+                                           ;; `std::tie' doesn't work in the nested case; this does.
+                                           (let ((str "std::forward_as_tuple(")
+                                                 (is-first t))
+                                             (dolist (component (claw.resect:c++-tuple-type-components type))
+                                               (multiple-value-bind (comp-str new-idx)
+                                                   (build-lhs component idx)
+                                                 (setq str (format nil "~A~:[, ~;~]~A" str is-first comp-str))
+                                                 (setq idx new-idx)
+                                                 (setq is-first nil)))
+                                             (values (format nil "~A)" str) idx))
+                                         (values (format nil "*__claw_result_~D_" idx)
+                                                 (1+ idx)))))
+                              ;; The `&*' turns `T*&' into plain `T*'.  The `T*&' comes from the `auto'
+                              ;; parameter and return types on the exception lambda (see below).
+                              (format nil "(~A = ~A, &*__claw_result_0_)"
+                                      (build-lhs result-type-adapted-from 0) invocation)))
+                           ((typep result-type 'claw.spec:foreign-primitive)
                             invocation)
                            (result-type-adapted-from
                             (cond ((typep result-type-adapted-from 'claw.spec:foreign-reference)
@@ -197,8 +219,9 @@
                          (let* ((bare-params (mapcar (lambda (param)
                                                        (claw.spec:foreign-entity-name (getf param :adapted)))
                                                      adapted-params)))
-                           (format nil "~A(__claw_excp_msg_, ~
-                                           [](~{auto ~A~^, ~}) -> decltype(auto) { return ~A; }~{, ~A~})"
+                           (format nil "~A(__claw_excp_msg_, ~@
+                                           ~32T[](~{auto ~A~^, ~}) -> decltype(auto) {~@
+                                           ~36Treturn ~A;~%~32T}~{, ~A~})"
                                    (getf *exception-handler* :c++) bare-params invocation bare-params))
                        invocation)))
     (format-location-comment entity stream)
@@ -239,11 +262,28 @@
                (adapted-params
                  (if (and result-type-adapted-from
                           (not (typep result-type-adapted-from 'claw.spec:foreign-reference)))
-                     (list* (list :adapted (make-instance
-                                             'claw.spec:foreign-parameter
-                                             :name "__claw_result_"
-                                             :enveloped result-type))
-                            adapted-params)
+                     ;; If the function returns a tuple type (by value), we break out the components
+                     ;; so the Lisp wrapper can return them as multiple values without having to `get'
+                     ;; each one separately.  This is done by passing a pointer for each component.
+                     (if (claw.resect:c++-tuple-type-p result-type-adapted-from)
+                         (let ((components (claw.resect:c++-tuple-type-components-recursive
+                                             result-type-adapted-from)))
+                           (append (loop for comp in components
+                                     for i from 0
+                                     collect (let* ((non-ref (if (typep comp 'claw.spec:foreign-reference)
+                                                                 (claw.spec:foreign-enveloped-entity comp)
+                                                               comp))
+                                                    (ptr (make-instance 'claw.spec:foreign-pointer
+                                                                        :enveloped non-ref)))
+                                               (list :adapted (make-instance 'claw.spec:foreign-parameter
+                                                                             :name (format nil "__claw_result_~D_" i)
+                                                                             :enveloped ptr))))
+                                   adapted-params))
+                       (list* (list :adapted (make-instance
+                                               'claw.spec:foreign-parameter
+                                               :name "__claw_result_"
+                                               :enveloped result-type))
+                              adapted-params))
                    adapted-params))
                (body (with-output-to-string (body)
                        (format-adapted-body entity
@@ -277,7 +317,10 @@
                                     (claw.spec:foreign-entity-name entity))
                           :namespace (claw.spec:foreign-entity-namespace entity)
                           :parameters params
-                          :result-type result-type
+                          :result-type (if (claw.resect:c++-tuple-type-p result-type-adapted-from)
+                                           (claw.spec:foreign-enveloped-entity (second (first adapted-params)))
+                                           result-type)
                           :body body
                           :entity entity)
            (or params-adapted-p result-type-adapted-from)))))))
+

@@ -547,19 +547,31 @@
 
 
 (defun %collect-entity-arguments (args params)
-  (loop for param in params
-        for arg in args
-        collect (make-instance 'claw.spec:foreign-entity-argument
-                               :parameter param
-                               :value (if (cffi:pointerp arg)
-                                          (parse-type-by-category arg)
-                                          (cond
-                                            ((numberp arg) arg)
-                                            ((string= "true" arg) t)
-                                            ((string= "false" arg) nil)
-                                            (t (handler-case
-                                                   (parse-number:parse-number arg)
-                                                 (t () arg))))))))
+  (flet ((%convert (arg)
+	   (if (cffi:pointerp arg)
+               (parse-type-by-category arg)
+             (cond
+               ((numberp arg) arg)
+               ((string= "true" arg) t)
+               ((string= "false" arg) nil)
+               (t (handler-case
+                      (parse-number:parse-number arg)
+                    (t () arg)))))))
+    (do ((args args (cdr args))
+	 (params params (cdr params))
+	 (result nil))
+	((null params) (nreverse result))
+      (let ((param (car params)))
+	(if (and (null (cdr params)) (cdr args))
+	    ;; Template "rest parameter"
+	    (push (make-instance 'claw.spec:foreign-entity-argument
+				 :parameter param
+				 :value (mapcar #'%convert args))
+		  result)
+	  (push (make-instance 'claw.spec:foreign-entity-argument
+			       :parameter param
+			       :value (%convert (car args)))
+		result))))))
 
 
 (defun collect-record-entity-arguments (decl)
@@ -937,6 +949,30 @@
 
 (defmethod parse-declaration ((type (eql :class)) decl &key from-type)
   (parse-record-declaration type decl from-type))
+
+
+;;; This is to support returning tuples as multiple values.
+(defun c++-tuple-type-p (type)
+  (and (typep type 'resect-record)
+       (equal (foreign-entity-namespace type)
+              "std")
+       (member (remove-template-argument-string (foreign-entity-name type))
+               '("pair" "tuple") :test #'equal)))
+
+(defun c++-tuple-type-components (type)
+  (if (equal (remove-template-argument-string (foreign-entity-name type))
+             "pair")
+      (mapcar #'foreign-entity-value (arguments-of type))
+    (foreign-entity-value (first (arguments-of type)))))
+
+(defun c++-tuple-type-components-recursive (type)
+  "Returns a list of the non-tuple types within `type', descending recursively
+into subtuples."
+  (if (c++-tuple-type-p type)
+      (reduce #'append
+	      (mapcar #'c++-tuple-type-components-recursive
+		      (c++-tuple-type-components type)))
+    (list type)))
 
 
 ;;;

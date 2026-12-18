@@ -34,7 +34,12 @@
 
 
 (defmethod foreign-entity-dependencies ((entity claw.spec:foreign-function))
-  (list* (claw.spec:foreign-function-result-type entity)
+  (append (let ((result-type (claw.spec:foreign-function-result-type entity)))
+	    (list* result-type
+		   ;; In case the components get broken out as multiple values.
+		   ;; See `claw.generator.common::adapt-function'.
+		   (and (claw.resect:c++-tuple-type-p result-type)
+			(claw.resect:c++-tuple-type-components-recursive result-type))))
          (mapcar #'claw.spec:foreign-enveloped-entity (claw.spec:foreign-function-parameters entity))))
 
 
