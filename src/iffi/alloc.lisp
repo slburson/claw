@@ -104,21 +104,26 @@
     (unless record
       (error "Record with name ~A not found" name))
     (if-let ((dtor (destructor-of record)))
-      (funcall dtor `(:pointer ,name) instance)
-      (error "Destructor for record ~A not found" name)))
+      ;; This used to signal an error if the class had no destructor, but trivial destructors
+      ;; are omitted from wrapping in some cases involving templates; I've seen this in a few
+      ;; instantiations of `std::optional' (but not all).
+      (funcall dtor `(:pointer ,name) instance)))
   (intricate-free instance))
 
 
 (define-compiler-macro destroy-intricate-instance (&whole whole name instance)
   (let* ((quoted-name (find-quoted name))
-         (record (find-intricate-record quoted-name))
-         (dtor (and record (destructor-of record))))
-    (if dtor
-        (once-only (instance)
-          `(progn
-             (,dtor '(:pointer ,quoted-name) ,instance)
-             (intricate-free ,instance)))
-        whole)))
+         (record (find-intricate-record quoted-name)))
+    ;; This used to return `whole' if the record type had no destructor, but then we'd have
+    ;; to do the record name lookup at runtime, only to discover the destructor was trivial.
+    ;; So now, it returns `whole' only when it can't find the record type at all.
+    (if record
+	(let ((dtor (destructor-of record)))
+	  (once-only (instance)
+            `(progn
+	       ,@(and dtor `((,dtor '(:pointer ,quoted-name) ,instance)))
+	       (intricate-free ,instance))))
+      whole)))
 
 
 (defmacro with-intricate-instance ((var name &rest constructor-args) &body body)
