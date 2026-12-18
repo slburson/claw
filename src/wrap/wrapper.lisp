@@ -588,8 +588,11 @@
 
 
 (defun generate-wrapper (name &key diagnostics-level)
-  (call-with-wrapper-opts name #'persist-bindings-and-asd
-                          :always-generate t :diagnostics-level diagnostics-level))
+  ;; Claw does lots of formatting and interning of symbols; these sometimes do the wrong
+  ;; thing in downcase mode.
+  (let ((*print-case* :upcase))
+    (call-with-wrapper-opts name #'persist-bindings-and-asd
+                            :always-generate t :diagnostics-level diagnostics-level)))
 
 
 (defun load-wrapper (name)
